@@ -1,0 +1,82 @@
+# Cara pakai: unggah cancut.zip (proyek hasil perbaikan) ke halaman utama repo.
+# GitHub akan membuat APK dan menaruhnya di tab Releases.
+name: Buat APK
+on:
+  push:
+    paths: ["cancut.zip"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: apk
+  cancel-in-progress: false
+env:
+  RUSTUP_TOOLCHAIN: 1.101.0
+  GH_TOKEN: ${{ github.token }}
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  apk:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Periksa kunci
+        env:
+          ANDROID_P12: ${{ secrets.ANDROID_P12 }}
+          ANDROID_SANDI: ${{ secrets.ANDROID_SANDI }}
+        run: |
+          if [ -z "$ANDROID_P12" ] || [ -z "$ANDROID_SANDI" ]; then
+            echo "::error::Secret ANDROID_P12 atau ANDROID_SANDI belum dipasang."
+            exit 1
+          fi
+
+      - name: Buka cancut.zip
+        run: |
+          python -c "import zipfile; zipfile.ZipFile('cancut.zip').extractall('isi')"
+          T=$(find isi -maxdepth 3 -name Cargo.toml -printf '%h\n' | head -n 1)
+          if [ -z "$T" ]; then echo "::error::Cargo.toml tidak ada di dalam cancut.zip"; exit 1; fi
+          echo "PROYEK=$T" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ${{ env.PROYEK }}/target/hp/aarch64-linux-android
+          key: android-${{ github.run_id }}
+          restore-keys: android-
+
+      - name: Bahan, nomor versi, dan alat Android
+        run: |
+          cd "$PROYEK"
+          TAG=$(python -c 'import json; print(json.load(open("alat/bahan.json"))["tag"])')
+          gh release download "$TAG" -R thumanggors/cancut -p cancut-bahan.zip -D target
+          python alat/bahan.py buka target/cancut-bahan.zip
+          VERSI=$(python alat/versi.py nomor "$GITHUB_RUN_NUMBER" | tr -d '\r')
+          python alat/versi.py pasang "$VERSI" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          echo "VERSI=$VERSI" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add aarch64-linux-android
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat"
+          yes | "$S" --licenses > /dev/null || true
+          "$S" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" > /dev/null
+          echo "CANCUT_SDK=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "CANCUT_JDK=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+
+      - name: Buat dan tandatangani APK
+        env:
+          ANDROID_P12: ${{ secrets.ANDROID_P12 }}
+          ANDROID_SANDI: ${{ secrets.ANDROID_SANDI }}
+        run: |
+          cd "$PROYEK"
+          mkdir -p rahasia
+          printf '%s' "$ANDROID_P12" | base64 -d > rahasia/android.p12
+          printf '%s' "$ANDROID_SANDI" > rahasia/android-sandi.txt
+          python android/buat.py --tanpa-daftar
+
+      - name: Terbitkan APK
+        run: |
+          gh release create "v$VERSI" "$PROYEK/dist/CanCut-$VERSI.apk" --title "CanCut $VERSI" --notes "APK dari perbaikan terbaru" --latest
