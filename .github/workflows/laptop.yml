@@ -1,0 +1,50 @@
+# Jalankan dari tab Actions > Buat Installer Laptop > Run workflow.
+name: Buat Installer Laptop
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: laptop
+  cancel-in-progress: false
+env:
+  RUSTUP_TOOLCHAIN: 1.101.0
+  GH_TOKEN: ${{ github.token }}
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Buka cancut.zip
+        run: |
+          python -c "import zipfile; zipfile.ZipFile('cancut.zip').extractall('isi')"
+          T=$(find isi -maxdepth 3 -name Cargo.toml -printf '%h\n' | head -n 1)
+          if [ -z "$T" ]; then echo "::error::Cargo.toml tidak ada di dalam cancut.zip"; exit 1; fi
+          echo "PROYEK=$T" >> "$GITHUB_ENV"
+
+      - name: Bahan dan nomor versi
+        run: |
+          cd "$PROYEK"
+          TAG=$(python -c 'import json; print(json.load(open("alat/bahan.json"))["tag"])')
+          gh release download "$TAG" -R thumanggors/cancut -p cancut-bahan.zip -D target
+          python alat/bahan.py buka target/cancut-bahan.zip
+          VERSI=$(python alat/versi.py nomor "$GITHUB_RUN_NUMBER" | tr -d '\r')
+          python alat/versi.py pasang "$VERSI" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          echo "VERSI=$VERSI" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      - name: Buat installer
+        run: |
+          cd "$PROYEK"
+          python installer/buat.py vendor/nsis --tanpa-daftar
+
+      # Tidak ditandai "latest" supaya rilis APK tetap yang utama.
+      - name: Terbitkan installer
+        run: |
+          gh release create "laptop-v$VERSI" "$PROYEK/dist/CanCut-Setup-$VERSI.exe" --title "CanCut Laptop $VERSI" --notes "Installer Windows" --latest=false
