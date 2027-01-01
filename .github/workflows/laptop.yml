@@ -1,6 +1,8 @@
-# Jalankan dari tab Actions > Buat Installer Laptop > Run workflow.
+# Otomatis jalan tiap cancut.zip diunggah; bisa juga lewat tombol Run workflow.
 name: Buat Installer Laptop
 on:
+  push:
+    paths: ["cancut.zip"]
   workflow_dispatch:
 permissions:
   contents: write
